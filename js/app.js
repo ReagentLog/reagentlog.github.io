@@ -6,7 +6,7 @@ import { listen } from './scanner.js';
 import { h, dayOf, monthOf, us, time, stamp, monthName, longDay, daysUntil } from './util.js';
 import { dialog, closeDialog, dialogOpen, fail, field, choice, beep, wakeSound } from './ui.js';
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.1.0';
 const IDLE = 5 * 60e3, WARN_LAST = 30e3;   // sign out after 5 minutes without a tap or scan
 const SOON = 30;                            // warn this many days before a lot expires
 const TWICE = 10e3;                         // same barcode again within 10 seconds: ask first
@@ -131,15 +131,11 @@ async function handleScan(raw) {
   if (tab !== 'scan') { tab = 'scan'; }
   const b = parseBarcode(raw);
   if (b.kind === 'unknown' || b.kind === 'unreadable') return say('bad', 'Barcode not read', 'Not logged. Try the square code on the box, or use "Add without scanning".');
-  const products = (await db.all('products')).filter(p => p.active && p.codes.includes(b.code));
-  const p = products.find(x => x.analyzer === analyzer) ?? products[0];
-  if (!p) return newProduct(b);
-  if (p.analyzer !== analyzer) {
-    beep('bad'); render();
-    return dialog({ title: `${p.name} belongs on the ${p.analyzer}`, tone: 'warn', body: h('p', {}, `You have ${analyzer} selected. Check the box, then choose.`), actions: [
-      { label: 'Do not log it' }, { label: `Switch to ${p.analyzer} and log it`, main: true, run: () => { closeDialog(); analyzer = p.analyzer; return withDate(p, b); } }] });
-  }
-  return withDate(p, b);
+  const found = (await db.all('products')).filter(p => p.active && p.codes.includes(b.code));
+  if (!found.length) return newProduct(b);
+  if (found.length === 1) return withDate(found[0], b);
+  beep('ask'); await render();
+  dialog({ title: 'Which instrument is it for?', tone: 'warn', body: [h('p', {}, 'This barcode is used on more than one instrument.'), h('div.picks', {}, found.map(p => h('button', { onclick: () => { closeDialog(); return withDate(p, b); } }, h('b', {}, p.analyzer), h('span', {}, p.name))))], actions: [{ label: 'Do not log it' }] });
 }
 async function withDate(p, b) {
   let exp = b.exp;
@@ -156,7 +152,7 @@ function askDate(p, b) {
 }
 async function checkTwice(p, x) {
   const same = x.serial ? (await db.by('entries', 'raw', x.raw)).filter(e => !e.void).at(-1) : null;
-  const soon = lastScan && lastScan.key === x.raw + analyzer + line && Date.now() - lastScan.ts < TWICE;
+  const soon = lastScan && lastScan.key === x.raw + line && Date.now() - lastScan.ts < TWICE;
   if (daysUntil(x.exp) >= 0 && (same || soon)) {
     beep('ask'); render();
     dialog({ title: same ? 'This exact container is already logged' : `Add another ${p.name}?`, tone: 'warn',
@@ -181,13 +177,13 @@ async function record(p, x) {
     st('lots').put({ key, name: p.name, lot: x.lot, exp: x.exp, typed: !!(x.typedDate || (x.source === 'hand' && old?.typed !== false)), lastUsed: now });
     if (!old) audit(st, 'New lot', `${p.name} ${x.lot} exp ${us(x.exp)}${x.typedDate || x.source === 'hand' ? ', typed by hand' : ', from barcode'}`);
   });
-  lastEntry = e; lastScan = x.source === 'scan' ? { key: x.raw + analyzer + line, ts: now } : null;
-  say(left <= SOON ? 'warn' : 'ok', `${p.name} added to Line ${line}`, `Lot ${x.lot}, exp ${us(x.exp)}${left <= SOON ? `. Expires ${left === 0 ? 'today' : left === 1 ? 'tomorrow' : `in ${left} days`}.` : ''}`, { undo: true, line });
+  lastEntry = e; lastScan = x.source === 'scan' ? { key: x.raw + line, ts: now } : null;
+  say(left <= SOON ? 'warn' : 'ok', `${p.name} added to ${p.analyzer} Line ${line}`, `Lot ${x.lot}, exp ${us(x.exp)}${left <= SOON ? `. Expires ${left === 0 ? 'today' : left === 1 ? 'tomorrow' : `in ${left} days`}.` : ''}`, { undo: true, line });
 }
 async function undo() {
   const e = lastEntry; if (!e) return; lastEntry = lastScan = null;
   await voidEntry(e.id, 'Undo right after logging');
-  say('ok', `${e.name} removed from Line ${e.line}`, 'The removed entry stays in the history.', { line: e.line });
+  say('ok', `${e.name} removed from ${e.analyzer} Line ${e.line}`, 'The removed entry stays in the history.', { line: e.line });
 }
 async function voidEntry(id, reason, replacement) {
   await db.save(['entries', 'audit'], async (st, wrap) => {
@@ -217,34 +213,42 @@ function entryDialog(e) {
 }
 async function newProduct(b) {
   beep('bad');
-  const mine = (await db.all('products')).filter(p => p.active && p.analyzer === analyzer);
-  const pick = choice(`Which ${analyzer} reagent is it?`, [['', 'Choose one'], ['new', 'A reagent not on this list'], ...mine.map(p => [p.id, p.name])], '');
-  const name = field('Short name for the log', { maxLength: 24 }); name.el.hidden = true;
+  const products = (await db.all('products')).filter(p => p.active).sort((a, b) => a.name.localeCompare(b.name));
+  const on = choice('Which instrument is it for?', [['', 'Choose one'], ...ANALYZERS.map(a => [a, a])], '');
+  const pick = choice('Which reagent is it?', [], ''), name = field('Short name for the log', { maxLength: 24 });
+  pick.el.hidden = name.el.hidden = true;
+  on.input.addEventListener('change', () => {
+    pick.input.replaceChildren(...[['', 'Choose one'], ['new', 'A reagent not on this list'], ...products.filter(p => p.analyzer === on.input.value).map(p => [p.id, p.name])].map(([v, t]) => h('option', { value: v }, t)));
+    pick.el.hidden = !on.input.value; name.el.hidden = true;
+  });
   pick.input.addEventListener('change', () => { name.el.hidden = pick.input.value !== 'new'; });
   await render();
-  dialog({ title: 'New product number', tone: 'warn', body: [h('p', {}, `The app does not know this box yet. The barcode says lot ${b.lot}${b.exp ? `, exp ${us(b.exp)}` : ''}. Check that this matches the box.`), pick.el, name.el, h('p.hint', {}, `Product number ${b.code}. You only do this once per product.`)], actions: [{ label: 'Do not log it' }, { label: 'Save and log', main: true, run: async () => {
-    let p; const v = pick.input.value;
+  dialog({ title: 'New product number', tone: 'warn', body: [h('p', {}, `The app does not know this box yet. The barcode says lot ${b.lot}${b.exp ? `, exp ${us(b.exp)}` : ''}. Check that this matches the box.`), on.el, pick.el, name.el, h('p.hint', {}, `Product number ${b.code}. You only do this once per product.`)], actions: [{ label: 'Do not log it' }, { label: 'Save and log', main: true, run: async () => {
+    let p; const a = on.input.value, v = pick.input.value;
+    if (!a) return fail('Choose the instrument.');
     if (!v) return fail('Choose the reagent.');
     if (v === 'new') {
       const n = name.input.value.trim(); if (!n) return fail('Enter a short name.');
-      if (mine.some(m => m.name.toUpperCase() === n.toUpperCase())) return fail(`${n} is already on the list. Choose it there.`);
-      p = { id: `${analyzer}:${n}`, analyzer, name: n, full: n, codes: [b.code], noBarcode: false, active: true, addedBy: me.initials };
-    } else { p = mine.find(m => m.id === v); p.codes.push(b.code); }
+      if (products.some(m => m.analyzer === a && m.name.toUpperCase() === n.toUpperCase())) return fail(`${n} is already on the ${a} list. Choose it there.`);
+      p = { id: `${a}:${n}`, analyzer: a, name: n, full: n, codes: [b.code], noBarcode: false, active: true, addedBy: me.initials };
+    } else { p = products.find(m => m.id === v); p.codes.push(b.code); }
     await db.save(['products', 'audit'], st => { st('products').put(p); audit(st, 'Product number added', `${b.code} is ${p.analyzer} ${p.name}`); });
     closeDialog(); await withDate(p, b);
   } }] });
 }
 async function byHand() {
-  const products = (await db.all('products')).filter(p => p.active && p.analyzer === analyzer).sort((a, b) => b.noBarcode - a.noBarcode || a.name.localeCompare(b.name));
+  const products = (await db.all('products')).filter(p => p.active).sort((a, b) => a.name.localeCompare(b.name) || ANALYZERS.indexOf(a.analyzer) - ANALYZERS.indexOf(b.analyzer));
   const lots = (await db.all('lots')).filter(l => !l.retired && daysUntil(l.exp) >= 0);
-  const box = h('div.hand');
-  const start = () => box.replaceChildren(h('div.picks', {}, products.filter(p => p.noBarcode).map(p => h('button', { onclick: () => pickLot(p) }, p.name))),
-    h('label.field', {}, h('span', {}, 'Damaged label? Choose any reagent'), h('select', { onchange: e => e.target.value && pickLot(products.find(p => p.id === e.target.value)) }, h('option', { value: '' }, 'Choose one'), products.filter(p => !p.noBarcode).map(p => h('option', { value: p.id }, p.name)))));
+  const plain = products.filter(p => p.noBarcode), box = h('div.hand');
+  const back = () => h('button.link', { onclick: start }, 'Choose another reagent');
+  const start = () => box.replaceChildren(h('div.picks', {}, [...new Set(plain.map(p => p.name))].map(n => h('button', { onclick: () => pickInstrument(plain.filter(p => p.name === n)) }, n))),
+    h('label.field', {}, h('span', {}, 'Damaged label? Choose any reagent'), h('select', { onchange: e => e.target.value && pickLot(products.find(p => p.id === e.target.value)) }, h('option', { value: '' }, 'Choose one'), ANALYZERS.map(a => h('optgroup', { label: a }, products.filter(p => p.analyzer === a && !p.noBarcode).map(p => h('option', { value: p.id }, `${p.name} (${a})`)))))));
+  const pickInstrument = list => list.length === 1 ? pickLot(list[0]) : box.replaceChildren(h('h3', {}, `Which instrument is the ${list[0].name} for?`), h('div.picks', {}, list.map(p => h('button', { onclick: () => pickLot(p) }, p.analyzer))), back());
   const use = (p, lot, exp) => { closeDialog(); return record(p, { lot, exp, source: 'hand' }); };
   const pickLot = p => {
     const mine = lots.filter(l => l.name.toUpperCase() === p.name.toUpperCase()).sort((a, b) => a.exp.localeCompare(b.exp));
     const lot = field('Lot number', { maxLength: 15 }), exp = field('Expiration date', { type: 'date', min: '2020-01-01', max: '2045-12-31' });
-    box.replaceChildren(h('h3', {}, p.name), mine.length ? h('div.picks', {}, mine.map(l => h('button', { onclick: () => use(p, l.lot, l.exp) }, h('b', {}, l.lot), h('span', {}, `exp ${us(l.exp)}`)))) : h('p', {}, 'No lots saved yet. Add the one on the box.'),
+    box.replaceChildren(h('h3', {}, `${p.name} on ${p.analyzer}`), mine.length ? h('div.picks', {}, mine.map(l => h('button', { onclick: () => use(p, l.lot, l.exp) }, h('b', {}, l.lot), h('span', {}, `exp ${us(l.exp)}`)))) : h('p', {}, 'No lots saved yet. Add the one on the box.'),
       h('details', { open: !mine.length }, h('summary', {}, 'New lot'), lot.el, exp.el, h('button.main', { onclick: async () => {
         const v = lot.input.value.trim().toUpperCase();
         if (!/^[A-Z0-9-]{4,15}$/.test(v)) return fail('Type the lot number: letters and digits only.');
@@ -252,24 +256,25 @@ async function byHand() {
         const old = await db.get('lots', lotKey(p.name, v));
         if (old && old.exp !== exp.input.value) return fail(`Lot ${v} is already saved with exp ${us(old.exp)}. Check the box, or ask an admin to fix the saved date.`);
         await use(p, v, exp.input.value);
-      } }, 'Save lot and log it')), h('button.link', { onclick: start }, 'Choose another reagent'));
+      } }, 'Save lot and log it')), back());
   };
   start();
-  dialog({ title: `Add to ${analyzer} Line ${line}`, body: box, actions: [{ label: 'Cancel' }] });
+  dialog({ title: `Add to Line ${line}`, body: box, actions: [{ label: 'Cancel' }] });
 }
 
 /* ---------- Screens ---------- */
 const picker = (value, set) => h('div.analyzers', { role: 'group', 'aria-label': 'Analyzer' }, ANALYZERS.map(a => h('button', { 'aria-pressed': String(a === value), onclick: () => { set(a); render(); } }, a)));
-const row = (e, tech = true) => h('li', {}, h('button', { class: e.void ? 'void' : '', onclick: () => entryDialog(e) }, h('b', {}, e.name), h('span', {}, e.lot), h('span', {}, `exp ${us(e.exp)}`), tech && h('i', {}, e.initials)));
+const row = (e, where) => h('li', {}, h('button', { class: where ? 'where' : '', onclick: () => entryDialog(e) }, where && h('u', {}, e.analyzer), h('b', {}, e.name), h('span', {}, e.lot), h('span', {}, `exp ${us(e.exp)}`), h('i', {}, e.initials)));
 
 async function scanView() {
-  const today = (await db.by('entries', 'day', dayOf())).filter(e => e.analyzer === analyzer && !e.void).reverse();
-  const n = notice ?? { tone: 'idle', title: 'Ready to scan', detail: `Scans go to ${analyzer} Line ${line}. Tap the other line to switch.` };
+  const today = (await db.by('entries', 'day', dayOf())).filter(e => !e.void).reverse();
+  const n = notice ?? { tone: 'idle', title: 'Ready to scan', detail: `Scans go to Line ${line}. Tap the other line to switch.` };
   const lane = l => { const list = today.filter(e => e.line === l), on = l === line; return h(`section.lane.lane-${l}`, { class: on ? 'on' : '' },
     h('button.lane-head', { 'aria-pressed': String(on), onclick: () => { line = l; notice = null; render(); } }, h('strong', {}, `Line ${l}`), h('span', {}, on ? 'Scans go here' : 'Tap to scan here'), h('em', {}, `${list.length} today`)),
-    list.length ? h('ol', {}, list.map(e => row(e))) : h('p.empty', {}, 'Nothing logged yet today.')); };
-  return [await banners(), h('div.scan-top', {}, picker(analyzer, a => { analyzer = a; notice = null; }), h('button.plain', { onclick: byHand }, 'Add without scanning')),
+    list.length ? h('ol', {}, list.map(e => row(e, true))) : h('p.empty', {}, 'Nothing logged yet today.')); };
+  return [await banners(),
     h('div.notice', { class: `${n.tone} to-${n.line ?? 'A'}`, role: 'status' }, h('div', {}, h('strong', {}, n.title), h('span', {}, n.detail)), n.undo && lastEntry && h('button', { onclick: undo }, 'Undo')),
+    h('div.hand-add', {}, h('p', {}, 'Choose the line, then scan. The barcode picks the instrument.'), h('button.plain', { onclick: byHand }, 'Add without scanning')),
     h('div.lanes', {}, lane('A'), lane('B'))];
 }
 async function banners() {
