@@ -1,6 +1,6 @@
 # Reagent log
 
-A scan-to-log web app for an iPad. Scan a reagent box, and the app records the reagent, lot, expiration, analyzer, line, time and the initials of whoever is signed in.
+A scan-to-log web app for an iPad. Scan a reagent box, and the app records the reagent, lot, expiration, instrument, line, time and the initials of whoever is signed in. You only choose Line A or Line B; the barcode tells the app which instrument.
 
 It works offline after the first visit. **All data stays on the device**, in the browser's own storage. This repository holds only the app. Never upload backups, monthly files or lot lists here.
 

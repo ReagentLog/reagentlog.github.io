@@ -50,7 +50,7 @@ main{padding:16px 20px calc(32px + env(safe-area-inset-bottom));max-width:1240px
 .lane h2{margin:0;padding:14px 20px;background:var(--s);color:var(--c);display:flex;justify-content:space-between}.lane h2 em{font:400 18px Hyper}
 .lane ol{list-style:none;margin:0;padding:0}
 .lane li button{display:grid;grid-template-columns:minmax(6em,1.3fr) 1fr 1.4fr auto;gap:10px;width:100%;min-height:52px;align-items:center;padding:6px 20px;border-bottom:1px solid var(--rule)}
-.lane li i{font-style:normal;font-weight:700;color:var(--c)}
+.lane li button.where{grid-template-columns:3.4em minmax(5em,1.2fr) auto auto auto}.lane u{text-decoration:none;color:var(--soft);font-size:16px}.hand-add{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:16px}.hand-add p{margin:0;color:var(--soft)}.lane li i{font-style:normal;font-weight:700;color:var(--c)}
 .empty{padding:20px;margin:0;color:var(--soft)}
 table{border-collapse:collapse;width:100%;background:var(--paper);border-radius:12px;overflow:hidden;margin-top:12px}
 th,td{padding:8px 14px;text-align:left;border-bottom:1px solid var(--rule);font-weight:400;height:52px}
@@ -78,5 +78,5 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;margin:0 0 18px}dt{c
 summary{min-height:44px;font-weight:700;cursor:pointer}
 .keys{position:fixed;z-index:40;left:0;right:0;bottom:0;background:#b9c8cc;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
 .keys div{display:flex;justify-content:center;gap:6px;margin:6px auto;max-width:900px}.keys button{flex:1;min-height:48px;background:var(--paper);border-radius:6px;text-align:center;font-size:22px}.keys .wide{flex:2;font-size:17px}.keys .space{flex:4;font-size:17px}
-@media(max-width:900px){.who span{display:none}.top nav button{padding:12px 10px}.lane li button{grid-template-columns:1fr auto;gap:0 10px}.lane li span:nth-of-type(2){grid-column:1;grid-row:2}.lane li span:nth-of-type(1){text-align:right}.lane li i{text-align:right}.notice strong{font-size:27px}}
+@media(max-width:1000px){.lane li button.where{grid-template-columns:3.4em 1fr auto;gap:0 10px}.where u{grid-row:1/3}.where b{grid-column:2}.where span:nth-of-type(1){text-align:right}.lane .where span:nth-of-type(2){grid-column:2;grid-row:2}}@media(max-width:900px){.who span{display:none}.top nav button{padding:12px 10px}.lane li button:not(.where){grid-template-columns:1fr auto;gap:0 10px}.lane li button:not(.where) span:nth-of-type(2){grid-column:1;grid-row:2}.lane li span:nth-of-type(1){text-align:right}.lane li i{text-align:right}.notice strong{font-size:27px}}
 @media(max-width:560px){.lanes{grid-template-columns:1fr}.top{flex-wrap:wrap}.top nav{order:3;flex-basis:100%}}
